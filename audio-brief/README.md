@@ -85,7 +85,11 @@ python3 send_mail.py --date 2026-12-09 --dir ~/.weflow-cli/output/podcast/2026-1
 4. 补跑昨天（只更新产物不发信）→ 跑当天日报并发邮件
 5. **跑本工具生成简报 → 发简报邮件**（当天 AI 篇数 < 8 就跳过，做出来也听不了）
 
-它是 **Linux + X11 专用**的（用 xdotool 判窗口、ImageMagick 截图），Windows 上不适用；
+`ops/wechat-pre-login.sh` 是配套的 23:30 预热：日报 23:40 一旦发现没登录就直接退出、什么都不生成，
+所以提前 10 分钟把登录界面点到「进入微信」那一步（按钮位置按窗口比例算，不写死屏幕坐标），
+人只要在手机上看一眼确认即可；90 秒还没进主界面就发信提醒。
+
+这两个脚本都是 **Linux + X11 专用**的（用 xdotool 判窗口、ImageMagick 截图），Windows 上不适用；
 脚本里要改的三处：`WECHAT_BIN`、`DISPLAY`、`$HOME/.local/bin/daily-notify.py`（发通知的小脚本，不在本仓库）。
 
 ## 关于"跨天判重"
