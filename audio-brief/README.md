@@ -22,6 +22,20 @@ weflow-cli daily --date YYYY-MM-DD   →   audio-brief   →   send_mail
    **低于 30 分钟就用没进稿的材料补段**，超过 38 分钟就停。
 6. **合成**：edge-tts，`zh-CN-YunyangNeural`，`-10%` 语速。
 
+## 代码结构
+
+| 文件 | 干什么 |
+|---|---|
+| `audio_brief.py` | 命令行入口：选题（分块归堆 → 合并 → 保底）→ 逐段写稿 → 合成音频 |
+| `prompts.py` | 所有喂给模型的文本模板（**最常改的部分**：判据措辞一改，分数就会动） |
+| `jev.py` | Jev 打分：实用价值 + 重大性两个量表 |
+| `filters.py` | 收集当天 AI 全文，剔除促销/招生/广告/跑题 |
+| `ledger.py` | 跨天台账与增量判断（默认关闭） |
+| `model.py` | 调模型（weflow 配置里的 OpenAI 兼容端点） |
+| `config.py` | 常量、语速、路径解析（去哪找 weflow-cli 的 scripts） |
+| `send_mail.py` | 把 mp3 + txt 发到邮箱 |
+| `ops/daily-scheduled.sh` | 23:40 的 cron 链条（Linux + X11） |
+
 ## 依赖
 
 - Python 3.10+
