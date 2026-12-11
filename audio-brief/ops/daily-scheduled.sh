@@ -19,6 +19,10 @@
 set -uo pipefail
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export PYTHONPATH=$HOME/.local/lib/python3.12/site-packages:${PYTHONPATH:-}
+# AI 并发总预算默认 240 秒。2026-12-11 实测：1034 篇 ÷ 10 并发 × 约 2.5 秒 ≈ 260 秒，
+# 于是从第 634 篇起全部超预算 → 返回 None → 39% 降级 → 熔断中止，整晚没有日报。
+# 调到 900 秒：正常仍只跑 260 秒左右，只是不再把剩下的篇目当失败。
+export WEFLOW_AI_BATCH_BUDGET_S="${WEFLOW_AI_BATCH_BUDGET_S:-900}"
 export DISPLAY="${DISPLAY:-:1}"
 export XAUTHORITY="${XAUTHORITY:-$HOME/.Xauthority}"
 
