@@ -8,6 +8,7 @@
 | winotes-cli | [`winnote-cli/`](winnote-cli/) | Windows 便签的命令行接口（JSON 输出，AI 友好），PyPI 已发布 `winotes-cli` |
 | 智能体对话管理 | [`agent-dialog-management/`](agent-dialog-management/) | 统一管理本机 Claude Code / Codex 对话记录：查找、查看、导出与一键恢复会话（含 SKILL.md，可作 skill 挂载） |
 | 跑步简报 audio-brief | [`audio-brief/`](audio-brief/) | 把当天公众号 AI 文章压成 30 分钟跑步听的中文口播稿（mp3 + 逐字稿 + 邮件），Jev 打分排序、重大新闻保底 |
+| 讯飞 Pokee USB HID (ACP) | [`iflytek-pokee-acp/`](iflytek-pokee-acp/) | 讯飞录音笔 Pokee 的 MVsilicon ACP 协议只读客户端与逆向报告：已确认 MI_04 使用 `A5 5A` 帧，能读固件版本/系统音频块；不含文件读取或录音控制接口 |
 
 ## 收录说明
 
