@@ -101,9 +101,17 @@ Windows 传输：
 
 - **ACP 空间是音频编解码器配置**（固件版本、系统时钟、PGA/ADC/AGC/DAC、效果节点等），不包含文件系统、存储块或录音文件读取命令。
 - SC3 文档明确写了 "**No memory read primitive**"；AM8 文档也写了 "**There is no flash or memory read over ACP, HID or vendor requests**"。
-- 本机设备**没有**暴露 USB Mass Storage、MTP/WPD 或可移动卷；Windows 只能看到音频 + HID。
-- 因此**不能通过 MI_04 直接导出/读取/删除录音文件，也不能直接控制录音启停**（录音笔的录音/同步走设备固件、手机 App、Wi-Fi/蓝牙、云端）。
-- 录音文件目前可行的访问路径仍是：讯飞录音笔 App / `cloud.iflyrecorder.com`（本次已用 `recording-assistant-prod` 技能读到云端录音列表）。
+- 本机设备**当前没有**暴露 USB Mass Storage、MTP/WPD 或可移动卷；Windows 只能看到音频 + HID。
+- **这并不等于设备不支持 USB 导出**：讯飞录音笔官方 Android App 2.4.1 的字符串里有「有线传输保护」设置及授权流程：
+  - `开启后，设备文件只能在 App 蓝牙连接状态下通过 USB 导出。`
+  - `关闭后，设备文件可不受限制地通过 USB 导出，确认关闭？`
+  - `设备请求通过USB传输文件，是否确认传输？`
+  - 内部标识：`usb_transfer_safe_enabled` / `device-dashboard-usb-transfer-safe-toggle` / `set_device_usb_transfer_safe`
+  - 说明：保护开启时设备要等 App 蓝牙连接并授权后才暴露 USB 导出；保护关闭后，重新插拔 USB 后 PC 应能直接看到存储/MTP 再做读取/删除。**此路径尚待在实机上关闭后验证**。
+
+BLE 侧也已枚举（用于后续研究，未发送任何写特征值）：设备以 `Pokee_088H` 广播（地址 `0C:1B:CC:59:03:C0`），GATT 含标准 Battery/Device Info 与厂商服务 `FFD0`（`FFD1` write / `FFD2` notify / `FFD3` write+notify）和 `001120a0-2233-4455-6677-889912345678`（`a2` write / `a3`、`a4` notify）；订阅无主动推送，`FFD2` 提示需要加密。
+
+> 因此：**MI_04 的 ACP 仍然不能读文件**；文件访问要走「有线传输保护关闭 / App 蓝牙授权」后暴露的 USB 导出通道，而不是继续挖 ACP 节点。
 
 ## 5. 安全红线（不要越过）
 
@@ -150,8 +158,8 @@ python acp_client.py --dump
 ## 7. 没能做的事 / 下一步
 
 - 没做写命令测试（改增益、静音等），因此**没有验证写入语义**；要安全验证的话可以在单参数节点读写上做小步实验，但需要先确认本机 Pokee 的节点表和容量，避免越界。
-- 录音文件不在 HID/ACP 里：要看文件只能走讯飞 App / 云端 / Wi-Fi 快传；本仓库只提供 USB HID 协议层。
-- 若要继续深入，推荐方向是抓手机 App 与设备之间的 Wi-Fi/蓝牙协议，或看讯飞官方开放平台是否有设备文件接口；不是继续挖 ACP 节点。
+- 录音文件不在 HID/ACP 里：要看文件要走讯飞 App / 云端 / Wi-Fi 快传，或关闭 App 的「有线传输保护」后走 USB 导出（见第 4 节，待实机验证）；本仓库只提供 USB HID 协议层。
+- 若要继续深入，推荐方向：先在 App「设备详情」关闭「有线传输保护」→ 重插 USB → 确认 Windows 是否出现可移动盘 / MTP；若仍没有，再抓手机 App 与设备的 BLE/Wi-Fi 协议。
 
 ## 8. 参考
 
