@@ -1,4 +1,4 @@
-"""跨天台账与增量判断（默认关闭，见 --no-ledger）。
+"""跨天台账与增量判断（计划任务用 --no-ledger 关闭）。
 
 保留的理由：文章级相似度抓不到"同母题不同文章"（12-10 实测命中 0 篇），
 真正有效的是话题级判断；默认关闭是产品决定，不是它不 work。
@@ -48,12 +48,14 @@ def load_ledger(days: int = LEDGER_DAYS) -> list[dict]:
     rows = []
     for line in LEDGER.read_text(encoding='utf-8').splitlines():
         try:
-            rows.append(json.loads(line))
-        except Exception:
+            row = json.loads(line)
+        except json.JSONDecodeError:
             continue
+        if isinstance(row, dict) and isinstance(row.get('date'), str) and row['date'].strip():
+            rows.append(row)
     dates = sorted({r.get('date') for r in rows if r.get('date')}, reverse=True)[:days]
     keep = set(dates)
-    return [r for r in rows if r.get('date') in keep]
+    return sorted((r for r in rows if r['date'] in keep), key=lambda r: r['date'], reverse=True)
 
 
 def mark_repeats(items: list[dict], ledger: list[dict]) -> tuple[int, int]:
@@ -69,8 +71,13 @@ def mark_repeats(items: list[dict], ledger: list[dict]) -> tuple[int, int]:
         mine = f"{it['title']}。{it['body'][:600]}"
         best, best_ref = 0.0, None
         for row in ledger:
-            ref = f"{row.get('title', '')}。{row.get('angle', '')}。{row.get('digest', '')}"
-            sim = _similar(mine, ref)
+            titles = row.get('titles')
+            if isinstance(titles, list) and titles:
+                # Compare each source separately so unrelated members do not dilute the match.
+                refs = (f"{title}。{row.get('angle', '')}。{row.get('topic', '')}" for title in titles)
+            else:
+                refs = [f"{row.get('title', '')}。{row.get('angle', '')}。{row.get('digest', '')}"]
+            sim = max(_similar(mine, ref) for ref in refs)
             if sim > best:
                 best, best_ref = sim, row
         if best >= DUP_HARD:

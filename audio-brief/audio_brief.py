@@ -1,7 +1,7 @@
 """audio-brief：把当天公众号 AI 文章压成 30 分钟跑步听的口播稿。
 
 模块分工：config（常量/路径）· prompts（模板）· jev（打分）· filters（收集与剔除）·
-ledger（跨天判重，默认关）· model（调模型）· 本文件（选题/写稿/合成/命令行）。
+ledger（跨天判重，计划任务关闭）· model（调模型）· 本文件（选题/写稿/合成/命令行）。
 """
 from __future__ import annotations
 

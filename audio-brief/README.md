@@ -30,7 +30,7 @@ weflow-cli daily --date YYYY-MM-DD   →   audio-brief   →   send_mail
 | `prompts.py` | 所有喂给模型的文本模板（**最常改的部分**：判据措辞一改，分数就会动） |
 | `jev.py` | Jev 打分：实用价值 + 重大性两个量表 |
 | `filters.py` | 收集当天 AI 全文，剔除促销/招生/广告/跑题 |
-| `ledger.py` | 跨天台账与增量判断（默认关闭） |
+| `ledger.py` | 跨天台账与增量判断（计划任务关闭） |
 | `model.py` | 调模型（weflow 配置里的 OpenAI 兼容端点） |
 | `config.py` | 常量、语速、路径解析（去哪找 weflow-cli 的 scripts） |
 | `send_mail.py` | 把 mp3 + txt 发到邮箱 |
@@ -95,7 +95,7 @@ python3 send_mail.py --date 2026-12-09 --dir ~/.weflow-cli/output/podcast/2026-1
 ## 关于"跨天判重"
 
 代码里有一套台账机制（`ledger.jsonl` + 话题级增量判断），用来避免连续几天讲同一批母题。
-**默认关闭**（`--no-ledger` 已写进计划任务）——公众号本来就会连着几天讲同一件事，
+**手动运行默认开启，计划任务显式关闭**（`--no-ledger` 已写进计划任务）——公众号本来就会连着几天讲同一件事，
 刻意回避等于替他做筛选。要开就把 `--no-ledger` 去掉。
 
 ## 已知限制

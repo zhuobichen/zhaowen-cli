@@ -36,6 +36,7 @@ import sqlite3
 import subprocess
 import sys
 import threading
+import tempfile
 import time
 import webbrowser
 from datetime import datetime
@@ -115,26 +116,46 @@ def text_from_blocks(content):
             bt = b.get("type")
             if bt in ("text", "input_text", "output_text"):
                 t = b.get("text", "")
-                if t:
+                if isinstance(t, str) and t:
                     parts.append(t)
         return "\n".join(parts).strip()
     return ""
 
 
+def _atomic_text(path, body):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(body)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def _check_existing(path, validate):
+    if not path.exists():
+        return
+    value = json.loads(path.read_text(encoding="utf-8"))
+    if not validate(value):
+        raise ValueError(f"状态文件格式不正确，请检查原文件 {path}")
+
+
 def load_notes():
     if NOTES_FILE.exists():
         try:
-            return json.loads(NOTES_FILE.read_text(encoding="utf-8"))
+            data = json.loads(NOTES_FILE.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
         except Exception:
             return {}
     return {}
 
 
 def save_notes(notes):
-    STATE_DIR.mkdir(parents=True, exist_ok=True)
-    NOTES_FILE.write_text(
-        json.dumps(notes, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
+    _check_existing(NOTES_FILE, lambda value: isinstance(value, dict))
+    _atomic_text(NOTES_FILE, json.dumps(notes, ensure_ascii=False, indent=2))
 
 
 # --- 已打开会话清单（state/open.json）--------------------------------------
@@ -164,13 +185,11 @@ def load_open():
 
 
 def save_open(sessions, taken_at=None):
-    STATE_DIR.mkdir(parents=True, exist_ok=True)
-    OPEN_FILE.write_text(
-        json.dumps({"takenAt": taken_at or now_iso(),
-                    "sessions": sessions[:MAX_OPEN]},
-                   ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
+    _check_existing(OPEN_FILE, lambda value: isinstance(value, list) or
+                    (isinstance(value, dict) and isinstance(value.get("sessions"), list)))
+    _atomic_text(OPEN_FILE, json.dumps({"takenAt": taken_at or now_iso(),
+                                      "sessions": sessions[:MAX_OPEN]},
+                                     ensure_ascii=False, indent=2))
 
 
 def open_taken_at():
@@ -265,6 +284,8 @@ def scan_claude():
                 for line in fh:
                     try:
                         d = json.loads(line)
+                        if not isinstance(d, dict):
+                            continue
                     except Exception:
                         continue
                     t = d.get("type")
@@ -316,6 +337,8 @@ def scan_codex():
                 for line in fh:
                     try:
                         d = json.loads(line)
+                        if not isinstance(d, dict):
+                            continue
                     except Exception:
                         continue
                     if d.get("type") == "session_meta":
@@ -325,7 +348,7 @@ def scan_codex():
                         break  # 无 meta，放弃该文件
         except Exception:
             continue
-        if not meta:
+        if not isinstance(meta, dict) or not meta:
             continue
         sid = meta.get("id") or meta.get("session_id") or fp.stem
         title = first_user_text_codex(fp)
@@ -509,6 +532,8 @@ def scan_history():
         for line in fh:
             try:
                 d = json.loads(line)
+                if not isinstance(d, dict):
+                    continue
             except Exception:
                 continue
             display = (d.get("display") or "").strip()
@@ -533,11 +558,13 @@ def first_user_text_codex(fp):
             for line in fh:
                 try:
                     d = json.loads(line)
+                    if not isinstance(d, dict):
+                        continue
                 except Exception:
                     continue
                 if d.get("type") == "response_item":
                     p = d.get("payload") or {}
-                    if p.get("type") == "message" and p.get("role") == "user":
+                    if isinstance(p, dict) and p.get("type") == "message" and p.get("role") == "user":
                         t = text_from_blocks(p.get("content"))
                         if _is_system_context(t):
                             continue
@@ -555,7 +582,9 @@ def _is_system_context(text):
     if not text:
         return True
     low = text.lstrip()
-    if low.startswith(("<app-context>", "<permissions", "<collaboration_mode>", "# AGENTS.md")):
+    if low.startswith(("<environment_context>", "<external_codex_apps_context>",
+                       "<external_mcp_app_context_", "<external_mcp_app_state_",
+                       "<external_mcp_app_sessions>", "<app-context>", "<permissions", "<collaboration_mode>", "# AGENTS.md")):
         return True
     if "AGENTS.md instructions" in text[:200]:
         return True
@@ -639,6 +668,8 @@ def _load_claude_messages(fp):
         for i, line in enumerate(fh):
             try:
                 d = json.loads(line)
+                if not isinstance(d, dict):
+                    continue
             except Exception:
                 continue
             t = d.get("type")
@@ -649,7 +680,9 @@ def _load_claude_messages(fp):
             if role not in ("user", "assistant"):
                 continue
             text = text_from_blocks(m.get("content")) if isinstance(m, dict) else ""
-            msgs.append((d.get("timestamp", ""), role, text, i))
+            if text:
+                stamp = d.get("timestamp")
+                msgs.append((stamp if isinstance(stamp, str) else "", role, text, i))
     return msgs
 
 
@@ -659,12 +692,14 @@ def _load_codex_messages(fp):
         for i, line in enumerate(fh):
             try:
                 d = json.loads(line)
+                if not isinstance(d, dict):
+                    continue
             except Exception:
                 continue
             if d.get("type") != "response_item":
                 continue
             p = d.get("payload") or {}
-            if p.get("type") != "message":
+            if not isinstance(p, dict) or p.get("type") != "message":
                 continue
             role = p.get("role")
             if role not in ("user", "assistant"):
@@ -672,7 +707,9 @@ def _load_codex_messages(fp):
             text = text_from_blocks(p.get("content"))
             if role == "user" and _is_system_context(text):
                 continue
-            msgs.append((d.get("timestamp", ""), role, text, i))
+            if text:
+                stamp = d.get("timestamp")
+                msgs.append((stamp if isinstance(stamp, str) else "", role, text, i))
     return msgs
 
 
@@ -689,6 +726,8 @@ def _load_doubao_messages(fp):
         for i, line in enumerate(fh):
             try:
                 d = json.loads(line)
+                if not isinstance(d, dict):
+                    continue
             except Exception:
                 continue
             role = d.get("role")
@@ -786,6 +825,12 @@ def show_records(rec, full=False):
 
 
 def export_markdown(rec, out_path):
+    out_path = Path(out_path)
+    source = Path(rec.get("_file", ""))
+    if not source.is_file():
+        raise FileNotFoundError("找不到原始对话记录")
+    if out_path.exists() and out_path.samefile(source):
+        raise ValueError("导出目标不能与原始对话记录相同")
     msgs = load_messages(rec)
     lines = []
     lines.append(f"# 对话 {rec['id'][:8]}")
@@ -810,9 +855,7 @@ def export_markdown(rec, out_path):
         lines.append("")
         lines.append(text)
         lines.append("")
-    out_path = Path(out_path)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text("\n".join(lines), encoding="utf-8")
+    _atomic_text(out_path, "\n".join(lines))
     print(f"已导出 {len(msgs)} 条消息 -> {out_path}")
     return out_path
 
@@ -1194,6 +1237,8 @@ def tail_messages(rec, n=6):
                 continue
             try:
                 d = json.loads(line)
+                if not isinstance(d, dict):
+                    continue
             except Exception:
                 continue
             t = d.get("type")
@@ -1204,7 +1249,7 @@ def tail_messages(rec, n=6):
                     result.append((d.get("timestamp", ""), t, text))
             elif t == "response_item":      # Codex
                 p = d.get("payload") or {}
-                if p.get("type") == "message" and p.get("role") in ("user", "assistant"):
+                if isinstance(p, dict) and p.get("type") == "message" and p.get("role") in ("user", "assistant"):
                     text = text_from_blocks(p.get("content"))
                     if text:
                         result.append((d.get("timestamp", ""), p["role"], text))
