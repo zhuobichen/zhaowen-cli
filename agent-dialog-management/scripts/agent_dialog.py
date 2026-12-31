@@ -577,18 +577,67 @@ def first_user_text_codex(fp):
     return ""
 
 
+# 系统注入上下文的前缀（Codex 的 environment_context、Claude 的 task-notification 等）。
+# 这些行不是用户说的话，界面、导出、搜索都不该出现它们。
+_SYSTEM_CONTEXT_PREFIXES = (
+    "<environment_context>", "<external_codex_apps_context>",
+    "<external_mcp_app_context_", "<external_mcp_app_state_",
+    "<external_mcp_app_sessions>", "<app-context>", "<permissions",
+    "<collaboration_mode>", "<task-notification>", "<system-reminder>",
+    "# AGENTS.md",
+)
+
+
 def _is_system_context(text):
-    """跳过 Codex 的开发者注入上下文（app-context / permissions / AGENTS.md 等）"""
+    """系统注入的上下文（app-context / permissions / AGENTS.md / task-notification 等）。
+
+    这是**唯一**判据：first_user_text_codex、load_messages（各类记录）、
+    tail_messages 全部走它，否则面板和导出会漏出注入文本。
+    """
     if not text:
         return True
     low = text.lstrip()
-    if low.startswith(("<environment_context>", "<external_codex_apps_context>",
-                       "<external_mcp_app_context_", "<external_mcp_app_state_",
-                       "<external_mcp_app_sessions>", "<app-context>", "<permissions", "<collaboration_mode>", "# AGENTS.md")):
+    if low.startswith(_SYSTEM_CONTEXT_PREFIXES):
         return True
     if "AGENTS.md instructions" in text[:200]:
         return True
     return False
+
+
+def _row_to_message(row):
+    """把一行 JSONL 解析成 (role, text)；不是对话正文 / 是系统注入 → None。
+
+    Claude / Codex / 豆包三种记录格式都收口在这里，load_messages（全量读取）与
+    tail_messages（只读末尾）共用同一判据，保证两处看到的消息永远一致。
+    坏行（非对象、payload 类型不对）一律返回 None，绝不抛异常。
+    """
+    if not isinstance(row, dict):
+        return None
+    kind = row.get("type")
+    if kind in ("user", "assistant"):                       # Claude Code
+        msg = row.get("message")
+        role = msg.get("role") if isinstance(msg, dict) else kind
+        if role not in ("user", "assistant"):
+            return None
+        text = text_from_blocks(msg.get("content")) if isinstance(msg, dict) else ""
+    elif kind == "response_item":                           # Codex
+        payload = row.get("payload")
+        if not isinstance(payload, dict) or payload.get("type") != "message":
+            return None
+        role = payload.get("role")
+        if role not in ("user", "assistant"):
+            return None
+        text = text_from_blocks(payload.get("content"))
+    elif row.get("role") in ("user", "assistant"):          # 豆包（无 type 字段）
+        role = row["role"]
+        text = text_from_blocks(row.get("content"))
+    else:
+        return None
+    if not text:
+        return None
+    if role == "user" and _is_system_context(text):
+        return None
+    return role, text
 
 
 def _fmt_ts(ts):
@@ -667,22 +716,15 @@ def _load_claude_messages(fp):
     with open(fp, encoding="utf-8", errors="replace") as fh:
         for i, line in enumerate(fh):
             try:
-                d = json.loads(line)
-                if not isinstance(d, dict):
-                    continue
+                row = json.loads(line)
             except Exception:
                 continue
-            t = d.get("type")
-            if t not in ("user", "assistant"):
+            item = _row_to_message(row)
+            if not item:
                 continue
-            m = d.get("message") or {}
-            role = m.get("role") if isinstance(m, dict) else t
-            if role not in ("user", "assistant"):
-                continue
-            text = text_from_blocks(m.get("content")) if isinstance(m, dict) else ""
-            if text:
-                stamp = d.get("timestamp")
-                msgs.append((stamp if isinstance(stamp, str) else "", role, text, i))
+            role, text = item
+            stamp = row.get("timestamp")
+            msgs.append((stamp if isinstance(stamp, str) else "", role, text, i))
     return msgs
 
 
@@ -691,25 +733,15 @@ def _load_codex_messages(fp):
     with open(fp, encoding="utf-8", errors="replace") as fh:
         for i, line in enumerate(fh):
             try:
-                d = json.loads(line)
-                if not isinstance(d, dict):
-                    continue
+                row = json.loads(line)
             except Exception:
                 continue
-            if d.get("type") != "response_item":
+            item = _row_to_message(row)
+            if not item:
                 continue
-            p = d.get("payload") or {}
-            if not isinstance(p, dict) or p.get("type") != "message":
-                continue
-            role = p.get("role")
-            if role not in ("user", "assistant"):
-                continue
-            text = text_from_blocks(p.get("content"))
-            if role == "user" and _is_system_context(text):
-                continue
-            if text:
-                stamp = d.get("timestamp")
-                msgs.append((stamp if isinstance(stamp, str) else "", role, text, i))
+            role, text = item
+            stamp = row.get("timestamp")
+            msgs.append((stamp if isinstance(stamp, str) else "", role, text, i))
     return msgs
 
 
@@ -720,22 +752,19 @@ def _load_doubao_messages(fp):
        {"role":"tool","content":"...","tool_call_id":"..."}
     纯对话视图只取 user/assistant 且有正文的行（tool 输出、纯 tool_calls 行跳过）。
     单条无时间戳（豆包不落时间），用 "" 占位。
+    系统注入的 user 行（environment_context 等）与 Claude/Codex 同样被过滤。
     """
     msgs = []
     with open(fp, encoding="utf-8", errors="replace") as fh:
         for i, line in enumerate(fh):
             try:
-                d = json.loads(line)
-                if not isinstance(d, dict):
-                    continue
+                row = json.loads(line)
             except Exception:
                 continue
-            role = d.get("role")
-            if role not in ("user", "assistant"):
+            item = _row_to_message(row)
+            if not item:
                 continue
-            text = text_from_blocks(d.get("content"))
-            if not text:
-                continue
+            role, text = item
             msgs.append(("", role, text, i))
     return msgs
 
@@ -824,13 +853,54 @@ def show_records(rec, full=False):
             print(f"… （已截断，共 {len(text)} 字符，用 --full 查看完整）")
 
 
-def export_markdown(rec, out_path):
+# 导出产物本来就不该长成这些后缀——出现即视为"原始记录 / 状态文件"
+_DATA_SUFFIXES = frozenset({".jsonl", ".ndjson", ".json", ".db", ".sqlite",
+                            ".sqlite3", ".db-shm", ".db-wal"})
+
+
+def _is_export_target_safe(out_path):
+    """这个路径能不能当 Markdown 导出目标？False = 它是非导出产物。
+
+    受保护的两类：
+      1. 会话数据目录 / 状态目录（~/.claude/projects、~/.codex/sessions 等）下的一切——
+         里面有原始转录、notes.json、open.json，写进去就是数据丢失；
+      2. 以数据后缀命名的路径（.jsonl / .json / .db …），哪怕在别处。
+    其余路径（.md/.txt/无后缀）沿用旧行为：允许覆盖。
+    """
+    p = Path(out_path)
+    try:
+        rp = p.resolve()
+        for root in (CLAUDE_DIR, CODEX_DIR, CODEX_ARCHIVE_DIR, DOUBAO_DIR, STATE_DIR):
+            try:
+                rr = Path(root).resolve()
+            except Exception:
+                continue
+            if rp == rr or rr in rp.parents:
+                return False
+    except Exception:      # 解析不了的路径退回只按后缀判断，别让守卫自己炸掉
+        pass
+    return p.suffix.lower() not in _DATA_SUFFIXES
+
+
+def export_markdown(rec, out_path, force=False):
+    """把会话导出成 Markdown。
+
+    force=False（默认）时**拒绝**覆盖任何已存在的非导出产物：会话原始转录
+    （.jsonl）、notes.json / open.json 这类状态文件。要覆盖必须显式 force/--force。
+    无论如何都不许覆盖本会话自己的源文件——那是把原始转录换成 Markdown，不可恢复。
+    """
     out_path = Path(out_path)
     source = Path(rec.get("_file", ""))
     if not source.is_file():
         raise FileNotFoundError("找不到原始对话记录")
     if out_path.exists() and out_path.samefile(source):
         raise ValueError("导出目标不能与原始对话记录相同")
+    if not force and not _is_export_target_safe(out_path):
+        raise ValueError(
+            f"导出目标像是会话原始记录或状态文件，拒绝覆盖: {out_path}\n"
+            "（写进去等于用 Markdown 整体替换原始数据，不可恢复）\n"
+            "确认要覆盖请显式加 --force。"
+        )
     msgs = load_messages(rec)
     lines = []
     lines.append(f"# 对话 {rec['id'][:8]}")
@@ -1221,7 +1291,12 @@ def shutdown_claude(force=False):
 
 def tail_messages(rec, n=6):
     """从 JSONL 末尾反向读取最近 n 条 user/assistant 文本（比 load_messages 快，
-    只读文件末尾一小段，适合监控面板高频轮询）"""
+    只读文件末尾一小段，适合监控面板高频轮询）。
+
+    与 load_messages 共用 _row_to_message：系统注入上下文（environment_context /
+    task-notification 等）不会出现在 /api/status 里；单行坏数据（非对象、payload
+    类型不对、末尾被截断）只丢那一行，不会连带吞掉它前面的正常消息。
+    """
     fp = Path(rec.get("_file", ""))
     if not fp.is_file():
         return []
@@ -1236,27 +1311,15 @@ def tail_messages(rec, n=6):
             if not line.strip():
                 continue
             try:
-                d = json.loads(line)
-                if not isinstance(d, dict):
-                    continue
+                row = json.loads(line)
+                item = _row_to_message(row)
             except Exception:
+                continue                     # 坏行只丢自己，不影响前后消息
+            if not item:
                 continue
-            t = d.get("type")
-            if t in ("user", "assistant"):
-                m = d.get("message")
-                text = text_from_blocks(m.get("content")) if isinstance(m, dict) else ""
-                if text:
-                    result.append((d.get("timestamp", ""), t, text))
-            elif t == "response_item":      # Codex
-                p = d.get("payload") or {}
-                if isinstance(p, dict) and p.get("type") == "message" and p.get("role") in ("user", "assistant"):
-                    text = text_from_blocks(p.get("content"))
-                    if text:
-                        result.append((d.get("timestamp", ""), p["role"], text))
-            elif d.get("role") in ("user", "assistant"):   # 豆包（无 type 字段）
-                text = text_from_blocks(d.get("content"))
-                if text:
-                    result.append(("", d["role"], text))
+            role, text = item
+            stamp = row.get("timestamp")
+            result.append((stamp if isinstance(stamp, str) else "", role, text))
             if len(result) >= n:
                 break
         result.reverse()
@@ -1525,6 +1588,8 @@ def main():
     p = sub.add_parser("export", help="导出 Markdown")
     p.add_argument("id")
     p.add_argument("--out", default=None, help="输出路径")
+    p.add_argument("--force", action="store_true",
+                   help="允许覆盖原始转录/状态文件（.jsonl、notes.json 等；原始内容不可恢复）")
 
     p = sub.add_parser("note", help="设置/更新备注")
     p.add_argument("id")
@@ -1762,7 +1827,7 @@ def main():
         show_records(rec, full=args.full)
     elif args.cmd == "export":
         out = args.out or f"{rec['id'][:8]}_{rec['agent']}.md"
-        export_markdown(rec, out)
+        export_markdown(rec, out, force=args.force)
     elif args.cmd == "note":
         notes = load_notes()
         entry = notes.setdefault(rec["id"], {})

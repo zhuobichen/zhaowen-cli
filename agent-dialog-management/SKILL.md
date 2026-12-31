@@ -68,7 +68,7 @@ DIALOG="$HOME/.claude/skills/agent-dialog_management/scripts/agent_dialog.py"
 | 看已打开清单 | `python <脚本> open-list`（标出「运行中 / 已关闭」） |
 | **一键整批重开** | `python <脚本> restore [--all] [--window tab\|new] [--dry-run]` |
 | 从清单移除 / 清空 | `python <脚本> open-rm <短ID>` / `python <脚本> open-clear` |
-| 导出 | `python <脚本> export <短ID> --out <路径.md>` |
+| 导出 | `python <脚本> export <短ID> --out <路径.md> [--force]`（默认拒绝覆盖原始记录/状态文件） |
 | 备注 | `python <脚本> note <短ID> <文本>` |
 | 收藏/取消 | `python <脚本> star <短ID>` |
 | 列出有备注的 | `python <脚本> notes` |
@@ -221,6 +221,16 @@ python <脚本> notes                # 列出所有带备注/收藏的
 ```bash
 python <脚本> export 79b26d95 --out "E:/CodeProject/notes/对话.md"
 ```
+
+导出默认**不会**覆盖看起来像原始数据的目标，命中就报错退出、原文件一个字不动：
+
+- 会话数据目录（`~/.claude/projects`、`~/.codex/sessions`、`~/.codex/archived_sessions`、
+  豆包的 `agent_mode/workspace/.sessions`）与本 skill 的 `state/`（`notes.json`、`open.json`）
+  下的**任何**文件；
+- 后缀是 `.jsonl` / `.ndjson` / `.json` / `.db` / `.sqlite*` 的路径。
+
+把 A 会话导出到 B 会话的 `.jsonl` 是最典型的踩法——B 的原始转录会被整段换成 Markdown，
+不可恢复。确实想覆盖就显式加 `--force`。普通 `.md` 目标照旧直接覆盖，行为没变。
 
 ## 边界与约定
 

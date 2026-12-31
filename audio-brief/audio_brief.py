@@ -524,10 +524,11 @@ def main():
     ap.add_argument('--no-jev', action='store_true', help='跳过 Jev 打分（直接让模型选题）')
     ap.add_argument('--no-ledger', action='store_true',
                     help='不读也不写台账（不做跨天判重，用于复现某天的单次结果）')
-    # 注：2026-12-11 车主决定**默认关掉跨天判重**。他的原话是"重复也行吧，反正有什么写什么，
+    # 注：2026-12-11 车主决定**在计划任务里关掉跨天判重**。他的原话是"重复也行吧，反正有什么写什么，
     # 不用刻意回避，毕竟按实际原始文档实事求是"。理由站得住：公众号本来就会连着几天讲同一件事，
     # 刻意回避等于替他筛选，而他要的是当天的原始材料原样呈现。
-    # 所以 cron 里显式传 --no-ledger；台账代码保留，想比较"有/无判重"时手动加回即可。
+    # 所以只在 cron 里显式传 --no-ledger；**手动运行默认开启**（不传就读台账），
+    # 想复现某天的单次结果时手动加上它即可。
     ap.add_argument('--min-minutes', type=float, default=0,
                     help='保底时长：字数不够就从未进稿材料里补段（按 292 字/分钟算）')
     ap.add_argument('--max-minutes', type=float, default=0,
